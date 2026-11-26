@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#080808">
+<title>Assistant — push test</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root { color-scheme: dark; --bg:#080808; --card:#181818; --line:#303030; --muted:#9a9a9a; --accent:#7aa2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:#fff; font:16px/1.45 -apple-system, system-ui, sans-serif;
+         padding: calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  h1 { font-size:24px; margin:0 0 4px; } p { margin:0 0 12px; color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; margin:12px 0; }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .row:last-child { border-bottom:0; } .ok { color:#6fdc8c; } .bad { color:#ff7a7a; }
+  button { width:100%; min-height:48px; border-radius:12px; border:0; background:#fff; color:#000; font-size:16px; font-weight:600; margin-top:10px; }
+  button.secondary { background:#202020; color:#fff; border:1px solid var(--line); }
+  button:disabled { opacity:.4; }
+  ol { padding-left:20px; color:var(--muted); margin:0; } li { margin:4px 0; }
+  code, pre { font:12px ui-monospace, monospace; white-space:pre-wrap; word-break:break-all; color:var(--muted); margin:0; }
+</style>
+</head>
+<body>
+  <h1>Push notification test</h1>
+  <p>Stage 0 · D-11. Checks that the web app can notify you while closed.</p>
+
+  <div class="card" id="install" hidden>
+    <strong>First, add this to your Home Screen</strong>
+    <ol>
+      <li>Tap the <b>Share</b> button in Safari.</li>
+      <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+      <li>Close Safari and open <b>Assistant</b> from your Home Screen.</li>
+    </ol>
+    <p style="margin-top:10px">iPhone only allows notifications for web apps opened from the Home Screen.</p>
+  </div>
+
+  <div class="card">
+    <div class="row"><span>Opened from Home Screen</span><span id="s-standalone">…</span></div>
+    <div class="row"><span>Push supported</span><span id="s-push">…</span></div>
+    <div class="row"><span>Notification permission</span><span id="s-perm">…</span></div>
+    <div class="row"><span>Subscribed</span><span id="s-sub">…</span></div>
+  </div>
+
+  <div class="card" id="arrived" hidden></div>
+
+  <div class="card">
+    <button id="enable">Enable notifications</button>
+    <button id="share" class="secondary" disabled>Share subscription with Claude</button>
+    <button id="local" class="secondary" disabled>Show a test notification now (local)</button>
+  </div>
+
+  <div class="card">
+    <strong>Log</strong>
+    <pre id="log">—</pre>
+  </div>
+
+<script>
+const VAPID_PUBLIC_KEY = "BA1vjm8pjFxs651Lic8l1T4yiM6Eki41ROMaefSXm3ypI4sapKGYhqr_fYdRcZ9LLbaQC91cqDjgGOnUOaQYJoQ";
+const $ = (id) => document.getElementById(id);
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const fmt = (iso) => iso ? new Date(iso).toLocaleString("en-GB") : "—";
+function setState(id, ok, text) { const el = $(id); el.textContent = text; el.className = ok ? "ok" : "bad"; }
+
+function b64ToBytes(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const s = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function showLog() {
+  const res = await caches.open("push-log").then((c) => c.match("log"));
+  const log = res ? await res.json() : [];
+  $("log").textContent = log.length ? log.map((e) => e.type === "received"
+      ? `received ${fmt(e.receivedAt)} (sent ${fmt(e.sentAt)}, ${e.sentAt ? ((new Date(e.receivedAt) - new Date(e.sentAt)) / 1000).toFixed(1) + "s" : "?"} delay)`
+      : `tapped   ${fmt(e.at)}`).join("\n") : "No notifications received yet.";
+}
+
+async function refresh() {
+  setState("s-standalone", standalone, standalone ? "Yes" : "No");
+  setState("s-push", pushOK, pushOK ? "Yes" : "No");
+  $("install").hidden = standalone;
+  if (!pushOK) { $("enable").disabled = true; return; }
+  const perm = Notification.permission;
+  setState("s-perm", perm === "granted", perm);
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  setState("s-sub", !!sub, sub ? "Yes" : "No");
+  $("share").disabled = !sub; $("local").disabled = perm !== "granted";
+  $("enable").textContent = sub ? "Re-subscribe" : "Enable notifications";
+  if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  showLog();
+}
+
+$("enable").onclick = async () => {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") return refresh();
+    const reg = await navigator.serviceWorker.ready;
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
+    await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC_KEY) });
+  } catch (e) { alert("Could not subscribe: " + e.message); }
+  refresh();
+};
+
+$("share").onclick = async () => {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  const text = JSON.stringify({ subscription: sub.toJSON(), userAgent: navigator.userAgent, createdAt: new Date().toISOString() }, null, 2);
+  const file = new File([text], "push-subscription.json", { type: "application/json" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file] });
+    else await navigator.share({ text });
+  } catch (e) { if (e.name !== "AbortError") { await navigator.clipboard.writeText(text); alert("Copied to clipboard instead."); } }
+};
+
+$("local").onclick = async () => {
+  const reg = await navigator.serviceWorker.ready;
+  await reg.showNotification("Assistant", { body: "Local test — notifications are allowed.", icon: "icon-192.png" });
+};
+
+const params = new URLSearchParams(location.search);
+if (params.get("from") === "push") {
+  const sent = params.get("sentAt");
+  $("arrived").hidden = false;
+  $("arrived").innerHTML = "<strong class='ok'>Opened from a notification ✓</strong><p style='margin:6px 0 0'>Sent " + fmt(sent) + "</p>";
+}
+
+if (pushOK) navigator.serviceWorker.register("sw.js", { scope: "./" }).then(refresh, (e) => alert("Service worker failed: " + e.message));
+else refresh();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>
