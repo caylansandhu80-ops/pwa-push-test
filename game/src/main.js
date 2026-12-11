@@ -1,6 +1,8 @@
 // Slipstream — endless one-thumb driving game.
 // Drag left/right to steer, flick up to speed up, flick down to slow down.
 import * as THREE from 'three';
+import { BOX, lam, basic, box, matCache, SHADOW_MAT, SHADOW_GEO, GHOST_MAT } from './gfx.js';
+import { CARS, CLASSES, buildVehicle, carById, zeroToSixty, handlingScore } from './cars.js';
 
 // ---------------------------------------------------------------- utils
 const $ = (id) => document.getElementById(id);
@@ -18,26 +20,18 @@ const S = (() => {
   const d = { coins: 0, owned: ['hatch'], car: 'hatch', paint: {}, best: {}, total: 0, sound: true, env: 'forest', seenHint: false };
   try { return Object.assign(d, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { return d; }
 })();
+{ // cars from the first version that no longer exist get refunded
+  const old = { saloon: 400, muscle: 1000, sport: 2200, hyper: 4500 };
+  S.owned = S.owned.filter((id) => { if (old[id] && !CARS.some((c) => c.id === id)) { S.coins += old[id]; return false; } return true; });
+  if (!CARS.some((c) => c.id === S.car) || !S.owned.includes(S.car)) S.car = 'hatch';
+}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const loadGhost = (env) => { try { return JSON.parse(localStorage.getItem('slipstream-ghost-' + env)); } catch (e) { return null; } };
 const saveGhost = (env, g) => { try { localStorage.setItem('slipstream-ghost-' + env, JSON.stringify(g)); } catch (e) {} };
 
 // ---------------------------------------------------------------- data
-const CARS = [
-  { id: 'hatch', name: 'Pocket Hatch', price: 0, top: 110, accel: 13, steer: 1.0, grip: 1.0, len: 3.9, w: 1.78, h: 1.42, style: 'hatch', col: '#3a7bff' },
-  { id: 'saloon', name: 'Cruiser GT', price: 400, top: 125, accel: 16, steer: 1.05, grip: 1.05, len: 4.6, w: 1.85, h: 1.36, style: 'saloon', col: '#e9e9ee' },
-  { id: 'muscle', name: 'Thunder V8', price: 1000, top: 145, accel: 21, steer: 0.85, grip: 0.75, len: 4.8, w: 1.95, h: 1.3, style: 'muscle', col: '#ff7a1a' },
-  { id: 'sport', name: 'Apex S', price: 2200, top: 165, accel: 24, steer: 1.25, grip: 1.2, len: 4.4, w: 1.9, h: 1.16, style: 'sport', col: '#ffd21a' },
-  { id: 'hyper', name: 'Phantom X', price: 4500, top: 195, accel: 30, steer: 1.4, grip: 1.35, len: 4.6, w: 2.0, h: 1.1, style: 'hyper', col: '#18f59c' },
-];
 const PAINTS = ['#3a7bff', '#e9e9ee', '#16181d', '#e8233a', '#ff7a1a', '#ffd21a', '#18f59c', '#9b4dff', '#ff5fc8', '#21d4ff'];
-const STYLE = {
-  hatch: { body: 0.5, cabW: 0.86, cabL: 0.52, cabZ: 0.14 },
-  saloon: { body: 0.48, cabW: 0.84, cabL: 0.42, cabZ: 0.03 },
-  muscle: { body: 0.54, cabW: 0.8, cabL: 0.34, cabZ: 0.12, scoop: true, stripe: true },
-  sport: { body: 0.52, cabW: 0.76, cabL: 0.34, cabZ: 0.08, wing: 0.32 },
-  hyper: { body: 0.46, cabW: 0.68, cabL: 0.34, cabZ: -0.02, wing: 0.42, scoop: true },
-};
+const TRAFFIC_CARS = ['family', 'family', 'citi', 'runner', 'wagon', 'bav', 'hatch', 'boxy', 'bubble', 'bug', 'volt', 'gti'];
 const TRAFFIC_COLS = ['#c9ccd2', '#2b2f38', '#8a1f24', '#2a4f8a', '#e6e6e6', '#5a6470', '#335c3a', '#7a6a55', '#b8b0a0'];
 
 // Locations. Lanes: x position, direction (1 = same way as you, -1 = oncoming), speed range in mph.
@@ -87,76 +81,14 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 
-// shared geometry / materials
-const BOX = new THREE.BoxGeometry(1, 1, 1);
 const WHEEL = new THREE.CylinderGeometry(0.34, 0.34, 0.26, 14).rotateZ(Math.PI / 2);
-const matCache = new Map();
-function lam(color, extra) {
-  const k = color + (extra ? JSON.stringify(extra) : '');
-  if (!matCache.has(k)) matCache.set(k, new THREE.MeshLambertMaterial({ color, ...(extra || {}) }));
-  return matCache.get(k);
-}
-const basic = (color) => {
-  const k = 'b' + color;
-  if (!matCache.has(k)) matCache.set(k, new THREE.MeshBasicMaterial({ color }));
-  return matCache.get(k);
-};
-function box(g, mat, sx, sy, sz, x, y, z) {
-  const m = new THREE.Mesh(BOX, mat);
-  m.scale.set(sx, sy, sz); m.position.set(x, y, z);
-  g.add(m); return m;
-}
-const SHADOW_MAT = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false });
-const SHADOW_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-const GHOST_MAT = new THREE.MeshBasicMaterial({ color: 0x7fe9ff, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending });
 
 // ---------------------------------------------------------------- vehicle models
-function buildCar(spec, color, ghost = false) {
-  const g = new THREE.Group();
-  const st = STYLE[spec.style];
-  const body = ghost ? GHOST_MAT : lam(color);
-  const glass = ghost ? GHOST_MAT : lam('#141c26');
-  const dark = ghost ? GHOST_MAT : lam('#15161a');
-  const L = spec.len, Wd = spec.w, Hh = spec.h, y0 = 0.3;
-  const bodyH = Hh * st.body, cabH = Hh - bodyH - 0.3 + 0.3 * 0.4;
-  box(g, body, Wd, bodyH, L, 0, y0 + bodyH / 2, 0);
-  box(g, glass, Wd * st.cabW, cabH, L * st.cabL, 0, y0 + bodyH + cabH / 2, L * st.cabZ);
-  box(g, body, Wd * st.cabW * 0.96, 0.07, L * st.cabL * 0.8, 0, y0 + bodyH + cabH, L * st.cabZ);
-  if (st.scoop) box(g, dark, Wd * 0.34, 0.1, L * 0.18, 0, y0 + bodyH + 0.04, -L * 0.22);
-  if (st.stripe && !ghost) {
-    box(g, lam('#111'), 0.22, 0.02, L * 1.001, -0.2, y0 + bodyH + 0.005, 0);
-    box(g, lam('#111'), 0.22, 0.02, L * 1.001, 0.2, y0 + bodyH + 0.005, 0);
-  }
-  if (st.wing) {
-    box(g, dark, Wd * 0.96, 0.06, 0.36, 0, y0 + bodyH + st.wing, L * 0.45);
-    box(g, dark, 0.07, st.wing, 0.2, Wd * 0.33, y0 + bodyH + st.wing / 2, L * 0.45);
-    box(g, dark, 0.07, st.wing, 0.2, -Wd * 0.33, y0 + bodyH + st.wing / 2, L * 0.45);
-  }
-  const wx = Wd / 2 - 0.1;
-  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-    const w = new THREE.Mesh(WHEEL, ghost ? GHOST_MAT : lam('#0d0d0f'));
-    w.position.set(sx * wx, 0.34, sz * L * 0.32); g.add(w);
-  }
-  const tail = ghost ? GHOST_MAT : basic('#ff2a2a');
-  const head = ghost ? GHOST_MAT : basic('#fff7d6');
-  box(g, tail, Wd * 0.26, 0.12, 0.05, Wd * 0.33, y0 + bodyH * 0.72, L / 2 + 0.01);
-  box(g, tail, Wd * 0.26, 0.12, 0.05, -Wd * 0.33, y0 + bodyH * 0.72, L / 2 + 0.01);
-  box(g, head, Wd * 0.24, 0.12, 0.05, Wd * 0.33, y0 + bodyH * 0.7, -L / 2 - 0.01);
-  box(g, head, Wd * 0.24, 0.12, 0.05, -Wd * 0.33, y0 + bodyH * 0.7, -L / 2 - 0.01);
-  if (!ghost) {
-    const sh = new THREE.Mesh(SHADOW_GEO, SHADOW_MAT);
-    sh.scale.set(Wd * 1.15, 1, L * 1.08); sh.position.y = 0.02; g.add(sh);
-  }
-  g.userData = { len: L, w: Wd };
-  return g;
-}
-
 function buildTraffic(type, dir) {
   let g, len, w;
-  if (type === 'car' || type === 'taxi') {
-    const spec = { len: rand(4.0, 4.7), w: 1.8, h: 1.45, style: pick(['hatch', 'saloon', 'saloon']) };
-    g = buildCar(spec, type === 'taxi' ? '#ffc21a' : pick(TRAFFIC_COLS));
-    if (type === 'taxi') box(g, basic('#fff3a0'), 0.6, 0.18, 0.3, 0, spec.h + 0.12, 0);
+  if (type === 'car' || type === 'taxi' || type === 'van') {
+    const spec = carById(type === 'taxi' ? 'cabbie' : type === 'van' ? 'whitevan' : pick(TRAFFIC_CARS));
+    g = buildVehicle(spec, type === 'van' ? pick(['#f2f2f2', '#e8e8e8', '#cfd6dd', '#20325a']) : type === 'taxi' ? '#16181d' : pick(TRAFFIC_COLS));
     len = spec.len; w = spec.w;
   } else {
     g = new THREE.Group();
@@ -573,12 +505,12 @@ let garageIdx = 0;
 let camShake = 0, fovNow = 72;
 const camLook = new THREE.Vector3();
 
-function carSpec(id) { return CARS.find((c) => c.id === id) || CARS[0]; }
+const carSpec = carById;
 function paintOf(id) { return S.paint[id] || carSpec(id).col; }
 function setPlayerCar(id, paint) {
   if (player) scene.remove(player);
   playerSpec = carSpec(id);
-  player = buildCar(playerSpec, paint || paintOf(id));
+  player = buildVehicle(playerSpec, paint || paintOf(id));
   scene.add(player);
 }
 
@@ -587,7 +519,7 @@ function startRun() {
   if (!env || env.id !== S.env) loadEnv(S.env); else clearTraffic();
   sizeGate();
   setPlayerCar(S.car);
-  Object.assign(P, { x: env.E.lanes[0].x, vx: 0, tx: env.E.lanes[0].x, mph: 45, target: 60, yaw: 0, roll: 0 });
+  Object.assign(P, { x: env.E.lanes[0].x, vx: 0, tx: env.E.lanes[0].x, mph: Math.min(45, playerSpec.top * 0.8), target: Math.min(60, playerSpec.top), yaw: 0, roll: 0 });
   ensureTraffic();
   for (const t of traffic) if (Math.abs(t.x - P.x) < 2.5 && t.z > -90) { t.z = -rand(120, 300); }
   const g = loadGhost(S.env);
@@ -598,7 +530,7 @@ function startRun() {
     crashT: 0, flip: null,
   };
   if (g && g.d && g.d.length > 3) {
-    run.ghostMesh = buildCar(carSpec(g.car), '#ffffff', true);
+    run.ghostMesh = buildVehicle(carSpec(g.car), '#ffffff', true);
     scene.add(run.ghostMesh);
   }
   state = 'play';
@@ -649,7 +581,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowDown') changeSpeed(-1);
 });
 function changeSpeed(d) {
-  const nt = clamp(P.target + d * SPEED_STEP, 40, playerSpec.top);
+  const nt = clamp(P.target + d * SPEED_STEP, Math.min(40, playerSpec.top), playerSpec.top);
   if (nt === P.target) { flashTarget(d > 0 ? 'MAX' : 'MIN'); return; }
   P.target = nt;
   flashTarget((d > 0 ? '▲ ' : '▼ ') + P.target);
@@ -819,11 +751,12 @@ function updateCamera(dt, mph, crashed = false) {
   fovNow = lerp(fovNow, fovT, Math.min(1, dt * 3));
   camera.fov = fovNow; camera.updateProjectionMatrix();
   const cx = P.x * 0.82;
-  const ty = (portrait ? 3.0 : 2.5) - sf * 0.5, tz = (portrait ? 8.4 : 7.2) + sf * 0.5 + (crashed ? 4 : 0);
+  const big = Math.max(0, playerSpec.h - 1.4), long = Math.max(0, playerSpec.len - 4.6);
+  const ty = (portrait ? 3.0 : 2.5) - sf * 0.5 + big * 1.1, tz = (portrait ? 8.4 : 7.2) + sf * 0.5 + (crashed ? 4 : 0) + big * 1.4 + long * 0.8;
   camera.position.x = lerp(camera.position.x, cx, Math.min(1, dt * 6));
   camera.position.y = lerp(camera.position.y, ty + (crashed ? 2 : 0), Math.min(1, dt * 3));
   camera.position.z = lerp(camera.position.z, tz, Math.min(1, dt * 3));
-  camLook.set(P.x * 0.9, 0.4, -24);
+  camLook.set(P.x * 0.9, 0.4 + big * 0.6, -24);
   camera.lookAt(camLook);
   // shake: constant rumble at high speed + hits
   const rumble = Math.max(0, mph - 70) / 130 * 0.05;
@@ -846,12 +779,16 @@ function updateMenu(dt) {
   if (player) { player.position.set(0, 0, 0); player.rotation.set(0, state === 'garage' ? menuT * 0.4 : 0, 0); }
   if (state === 'garage') {
     camera.fov = camera.aspect < 1 ? 58 : 42; camera.updateProjectionMatrix();
-    camera.position.set(Math.sin(-2.3) * 11, 2.6, Math.cos(-2.3) * 11);
+    const r = 11 + Math.max(0, playerSpec.len - 4.6) * 1.1 + Math.max(0, playerSpec.h - 1.4) * 2;
+    const lat = Math.min(r * 0.74, 6.5); // stay over the road, out of the trees
+    camera.position.set(-lat, 2.6 + Math.max(0, playerSpec.h - 1.4), -Math.sqrt(r * r - lat * lat));
     camera.lookAt(0, -1.4, 0);
   } else {
     camera.fov = camera.aspect < 1 ? 70 : 55; camera.updateProjectionMatrix();
     const a = Math.PI - 0.55 + Math.sin(menuT * 0.3) * 0.25;
-    camera.position.set(Math.sin(a) * 11, 2.2, Math.cos(a) * 11);
+    const r = 11 + Math.max(0, playerSpec.len - 4.6) * 1.1 + Math.max(0, playerSpec.h - 1.4) * 2;
+    const lat = clamp(Math.sin(a) * r, -6.5, 6.5);
+    camera.position.set(lat, 2.2 + Math.max(0, playerSpec.h - 1.4), Math.cos(a) * Math.sqrt(r * r - lat * lat) / Math.abs(Math.cos(a)));
     camera.lookAt(0, -1.7, 0);
   }
   audioUpdate(0, false);
@@ -920,19 +857,27 @@ function goMenu() {
 function renderGarage() {
   const c = CARS[garageIdx], owned = S.owned.includes(c.id);
   setPlayerCar(c.id, paintOf(c.id));
+  const inClass = CARS.filter((x) => x.cls === c.cls);
   $('gName').textContent = c.name;
+  $('gIdx').textContent = c.cls + '  ·  ' + (inClass.indexOf(c) + 1) + ' of ' + inClass.length + (owned ? '  ·  Owned' : '');
   $('gCoins').textContent = S.coins.toLocaleString();
-  const stat = (v, max) => '<b style="width:' + Math.round(clamp(v / max, 0.05, 1) * 100) + '%"></b>';
+  $('gClasses').innerHTML = CLASSES.map((k) => {
+    const n = CARS.filter((x) => x.cls === k), got = n.filter((x) => S.owned.includes(x.id)).length;
+    return '<button class="chip' + (k === c.cls ? ' on' : '') + '" data-c="' + k + '">' + k + ' <small>' + got + '/' + n.length + '</small></button>';
+  }).join('');
+  const on = $('gClasses').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const t60 = zeroToSixty(c), hs = handlingScore(c);
+  const row = (label, frac, val) => '<div class="st"><span>' + label + '</span><i><b style="width:' + Math.round(clamp(frac, 0.04, 1) * 100) + '%"></b></i><em>' + val + '</em></div>';
   $('gStats').innerHTML =
-    '<div class="st"><span>Top speed</span><i>' + stat(c.top - 60, 140) + '</i><em>' + c.top + ' mph</em></div>' +
-    '<div class="st"><span>Acceleration</span><i>' + stat(c.accel, 30) + '</i><em></em></div>' +
-    '<div class="st"><span>Handling</span><i>' + stat(c.steer * c.grip, 1.9) + '</i><em></em></div>';
+    row('Top speed', (c.top - 40) / 221, c.top + ' mph') +
+    row('0–60 mph', t60 === Infinity ? 0 : (16 - t60) / 14.7, t60 === Infinity ? 'never' : t60.toFixed(1) + ' s') +
+    row('Handling', hs / 10, hs.toFixed(1) + ' / 10');
   const btn = $('gBuy');
   if (owned) { btn.textContent = S.car === c.id ? 'SELECTED' : 'SELECT'; btn.disabled = S.car === c.id; btn.className = 'btn'; }
-  else { btn.textContent = 'BUY  ' + c.price.toLocaleString(); btn.disabled = S.coins < c.price; btn.className = 'btn buy'; }
+  else if (S.coins >= c.price) { btn.textContent = 'BUY  ' + c.price.toLocaleString(); btn.disabled = false; btn.className = 'btn buy'; }
+  else { btn.textContent = c.price.toLocaleString() + '  ·  need ' + (c.price - S.coins).toLocaleString() + ' more'; btn.disabled = true; btn.className = 'btn buy'; }
   $('gPaint').style.display = owned ? '' : 'none';
   $('gPaint').innerHTML = PAINTS.map((p) => '<button class="sw' + (paintOf(c.id) === p ? ' on' : '') + '" data-p="' + p + '" style="background:' + p + '" aria-label="Paint"></button>').join('');
-  $('gIdx').textContent = (garageIdx + 1) + ' / ' + CARS.length;
 }
 
 function gameOver() {
@@ -968,6 +913,7 @@ $('bSound').onclick = () => { S.sound = !S.sound; save(); renderMenu(); if (S.so
 $('gPrev').onclick = () => { garageIdx = (garageIdx + CARS.length - 1) % CARS.length; renderGarage(); };
 $('gNext').onclick = () => { garageIdx = (garageIdx + 1) % CARS.length; renderGarage(); };
 $('gBack').onclick = () => goMenu();
+$('gClasses').onclick = (e) => { const b = e.target.closest('.chip'); if (!b) return; garageIdx = CARS.findIndex((x) => x.cls === b.dataset.c); renderGarage(); };
 $('gBuy').onclick = () => {
   const c = CARS[garageIdx];
   if (!S.owned.includes(c.id)) { if (S.coins < c.price) return; S.coins -= c.price; S.owned.push(c.id); audioInit(); sfxTone(880, 0.2, 0.1); }
@@ -989,6 +935,7 @@ function frame(now) {
   if (state === 'play') updatePlay(dt);
   else if (state === 'crash') updateCrash(dt);
   else if (state === 'menu' || state === 'garage') updateMenu(dt);
+  if (player && player.userData.flash.length === 2) { const on = Math.floor(now / 170) % 2 === 0; player.userData.flash[0].visible = on; player.userData.flash[1].visible = !on; }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
