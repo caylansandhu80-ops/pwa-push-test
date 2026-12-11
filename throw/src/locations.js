@@ -435,7 +435,7 @@ export const LOCS = [
       spread(n, Math.min(3.4, n * 0.8)).forEach((x, i) => {
         const cup = makeObstacle(g => { cyl(g, M(0xe4473b), 0.025, 0.025, 1.3, 0, 0.65, 0, 0, 0, 0, 6); lathe(g, M(0xf2efe6), [[0, 0], [0.04, 0], [0.09, 0.08], [0.085, 0.085], [0, 0.03]], 0, 1.3, 0, 12); }, [{ type: 'box', c: V(0, 0.65, 0), h: V(0.03, 0.65, 0.03), round: 'y' }]);
         on(cup, x, 0, z); out.push(cup);
-        const c = makeThing('coconut', 'knock', { need: lerp(2, 4, d), fly: true, mat: 'wood' }); on(c, x, 1.36, z); out.push(c);
+        const c = makeThing('coconut', 'knock', { need: lerp(1.5, 4, d), fly: true, mat: 'wood' }); on(c, x, 1.36, z); out.push(c);
       });
       return { targets: out, goal: { type: 'clear' }, throws: n + 2, wind: d > 0.3 ? 0.8 : 0 };
     },
