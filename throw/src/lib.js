@@ -2,15 +2,41 @@
 import * as THREE from 'three';
 
 const mats = new Map();
+// Shared clock for everything that sways in the wind.
+export const WIND = { uTime: { value: 0 }, uStrength: { value: 1 } };
+// Makes a material sway: the higher a vertex is above the ground, the more it moves.
+export function windify(m, amp = 1) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTime = WIND.uTime; sh.uniforms.uStrength = WIND.uStrength;
+    sh.vertexShader = 'uniform float uTime; uniform float uStrength;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      {
+        #ifdef USE_INSTANCING
+          vec4 wpw = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        #else
+          vec4 wpw = modelMatrix * vec4(position, 1.0);
+        #endif
+        float ph = wpw.x * 0.31 + wpw.z * 0.23;
+        float gust = 0.6 + 0.4 * sin(uTime * 0.35 + wpw.x * 0.05);
+        float sw = (sin(uTime * 1.3 + ph) * 0.6 + sin(uTime * 2.9 + ph * 1.7) * 0.3 + sin(uTime * 6.1 + ph * 3.3) * 0.1) * gust;
+        float hgt = max(0.0, wpw.y);
+        transformed.x += sw * hgt * 0.012 * ${amp.toFixed(3)} * uStrength;
+        transformed.z += cos(uTime * 1.1 + ph * 1.3) * hgt * 0.006 * ${amp.toFixed(3)} * uStrength;
+      }`);
+  };
+  m.customProgramCacheKey = () => 'wind' + amp;
+  return m;
+}
 // Standard material, cached by its settings.
 export function M(color, o = {}) {
   const k = color + JSON.stringify(o);
   if (!mats.has(k)) {
     const m = new THREE.MeshStandardMaterial({ color, roughness: o.r ?? 0.7, metalness: o.m ?? 0, ...(o.extra || {}) });
+    if (o.wind) windify(m, o.wind);
     if (o.e) { m.emissive = new THREE.Color(o.e); m.emissiveIntensity = o.ei ?? 1; }
     if (o.t != null) { m.transparent = true; m.opacity = o.t; m.depthWrite = o.t > 0.8; }
     if (o.ds) m.side = THREE.DoubleSide;
     if (o.flat) m.flatShading = true;
+    m.userData.cached = true;
     mats.set(k, m);
   }
   return mats.get(k);
@@ -21,7 +47,7 @@ export const plastic = (c) => M(c, { r: 0.45 });
 export const glass = (c = 0x9fd8c0, t = 0.55) => M(c, { r: 0.08, m: 0.1, t });
 
 const geoCache = new Map();
-function G(key, make) { if (!geoCache.has(key)) geoCache.set(key, make()); return geoCache.get(key); }
+function G(key, make) { if (!geoCache.has(key)) { const g = make(); g.userData.cached = true; geoCache.set(key, g); } return geoCache.get(key); }
 
 // Primitive mesh builders. All add to group g and return the mesh.
 function put(g, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
@@ -78,7 +104,7 @@ export function canvasTex(w, h, draw, repeat) {
 }
 const texCache = new Map();
 export function cachedTex(key, w, h, draw, repeat) {
-  if (!texCache.has(key)) texCache.set(key, canvasTex(w, h, draw, repeat));
+  if (!texCache.has(key)) { const t = canvasTex(w, h, draw, repeat); t.userData.cached = true; texCache.set(key, t); }
   return texCache.get(key);
 }
 function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -152,54 +178,3 @@ export function makeSky(top, bottom, sunDir, sunCol = 0xfff2c8, stars = false) {
   return m;
 }
 
-// ---------- particles (shards, splashes, confetti) ----------
-export class Particles {
-  constructor(scene, n = 400) {
-    const geo = new THREE.TetrahedronGeometry(1);
-    this.mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.5, flatShading: true }), n);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.mesh.frustumCulled = false;
-    this.n = n; this.p = []; this.i = 0;
-    for (let k = 0; k < n; k++) { this.p.push({ life: 0, pos: new THREE.Vector3(), v: new THREE.Vector3(), s: 0, r: new THREE.Euler(), rv: 0 }); this.mesh.setColorAt(k, new THREE.Color(1, 1, 1)); }
-    this.dummy = new THREE.Object3D(); this.col = new THREE.Color();
-    scene.add(this.mesh); this.hide();
-  }
-  hide() { this.dummy.scale.setScalar(0); this.dummy.updateMatrix(); for (let k = 0; k < this.n; k++) this.mesh.setMatrixAt(k, this.dummy.matrix); this.mesh.instanceMatrix.needsUpdate = true; }
-  burst(pos, color, count = 16, speed = 3, size = 0.04, up = 2, gravity = 1) {
-    const cols = Array.isArray(color) ? color : [color];
-    for (let k = 0; k < count; k++) {
-      const p = this.p[this.i]; const idx = this.i; this.i = (this.i + 1) % this.n;
-      p.life = 1.2 + Math.random() * 0.8; p.max = p.life; p.g = gravity;
-      p.pos.copy(pos);
-      p.v.set((Math.random() - 0.5) * 2, Math.random() * 0.8 + 0.1, (Math.random() - 0.5) * 2).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.8));
-      p.v.y += up;
-      p.s = size * (0.5 + Math.random());
-      p.r.set(Math.random() * 6, Math.random() * 6, 0); p.rv = (Math.random() - 0.5) * 20;
-      this.mesh.setColorAt(idx, this.col.set(cols[k % cols.length]));
-    }
-    this.mesh.instanceColor.needsUpdate = true;
-  }
-  update(dt) {
-    const d = this.dummy;
-    for (let k = 0; k < this.n; k++) {
-      const p = this.p[k];
-      if (p.life <= 0) continue;
-      p.life -= dt;
-      p.v.y -= 9.8 * p.g * dt;
-      p.v.multiplyScalar(1 - dt * 0.6);
-      p.pos.addScaledVector(p.v, dt);
-      if (p.pos.y < 0.01) { p.pos.y = 0.01; p.v.y *= -0.3; p.v.x *= 0.6; p.v.z *= 0.6; }
-      p.r.x += p.rv * dt; p.r.y += p.rv * dt * 0.7;
-      d.position.copy(p.pos); d.rotation.copy(p.r);
-      d.scale.setScalar(p.life <= 0 ? 0 : p.s * Math.min(1, p.life / 0.4));
-      d.updateMatrix(); this.mesh.setMatrixAt(k, d.matrix);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-  }
-}
-
-export function disposeTree(o) {
-  o.traverse(c => {
-    if (c.geometry && !c.geometry.__shared && c.geometry.__own) c.geometry.dispose();
-  });
-}

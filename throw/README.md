@@ -1,11 +1,21 @@
 # Throwdown
 
-A one-thumb 3D throwing game for phones (portrait). Drag up and let go to throw.
+A one-thumb 3D throwing game for phones (portrait). Drag up and let go to throw. No levels and no unlocks: pick a map, pick an item, and throw.
 
-- **49 items** in 7 tiers (Desk drawer → Legendary & silly). Each has Power, Accuracy, Spin and Weight stats, and does one of four things on a hit: sticks, knocks, slices or returns.
-- **26 places**, each with its own target and setting, and 10 levels of rising difficulty (distance, size, movement, wind, people in the way).
-- Stars unlock new places. Coins buy new items in the Locker.
-- People are never hurt: hitting one makes them yell "OI!" and costs you coins.
+- **17 items**: pencil, ruler, CD, chisel, chef's knife, cleaver, dart, snowball, javelin, machete, sharpened pole, throwing knife, axe, kunai, shuriken (throws three), plunger, katana.
+- **8 maps**, each with its own target:
+  - **The Pub**: dartboard with real sectors, doubles and trebles
+  - **Archery Meadow**: archery target
+  - **Lumber Camp**: log end in the rain
+  - **Training Yard**: knock-down dummies
+  - **Frozen Lake**: stacked ice blocks
+  - **Temple Gong**: metal gong
+  - **Desert Range**: steel poppers
+  - **Circus Act**: a person strapped to a board
+- Targets break apart: boards splinter into pieces, ice shatters into real fractured shards, the gong dents and can drop off its chains, and dummies lose limbs.
+- Each target respawns after it is destroyed. Use ↻ to reset a map and the distance button to change how far away you stand.
+- The circus person is cartoon only: items bounce off, they shout and get dizzy, and you lose points.
+- Sound effects are real recordings from CC0 packs (see `sfx/CREDITS.txt`), with synthesised layers on top.
 
 ## Build
 
@@ -18,9 +28,12 @@ Then serve the folder over HTTPS (for example GitHub Pages) and "Add to Home Scr
 
 ## Files
 
-- `src/items.js`: every throwable item, its stats and its 3D model
-- `src/targets.js`: target models (boards, bottles, dummies, people...)
-- `src/locations.js`: the 26 places, their scenery and level layouts
+- `src/items.js`: the throwable items, their stats and 3D models
+- `src/targets.js`: breakable targets (dartboard, archery, log, dummies, ice, gong, poppers, circus board)
+- `src/maps.js`: the 8 maps, their scenery, weather and ambience
+- `src/scenery.js`: shared scenery pieces (trees, buildings, people...)
+- `src/fx.js`: particles, decals, debris physics, grass, rain, snow and other effects
+- `src/sound.js`: sample playback and synthesised sounds
+- `src/lib.js`: materials, textures and the wind-sway shader
 - `src/main.js`: game loop, throwing physics, hits, menus and HUD
-- `src/audio.js`: synthesised sound effects
-- `src/save.js`: progress saved on the phone
+- `sfx/`: sound files
