@@ -75,7 +75,7 @@ function room(s, w, h, len, wallCol, floorTex, ceilCol = 0x3a3634, backCol) {
 }
 function lamp(s, x, y, z, col = 0xfff0c8, intensity = 6, dist = 12) {
   const l = new THREE.PointLight(col, intensity, dist, 1.6); l.position.set(x, y, z); s.add(l);
-  sph(s, M(col, { e: col, ei: 2 }), 0.12, x, y, z);
+  sph(s, M(col, { e: col, ei: 2 }), 0.07, x, y - 0.05, z); cone(s, M(0x2a2a2a, { r: 0.6, m: 0.5 }), 0.18, 0.14, x, y + 0.02, z, 0, 0, 0, 14);
   return l;
 }
 function bunting(s, x0, x1, y, z, sag = 0.5) {
@@ -141,7 +141,7 @@ export const LOCS = [
       const bar = new THREE.Group(); bar.position.set(-2.4, 0, -L.dist * 0.4); s.add(bar);
       box(bar, wood(0x5a3218), 0.8, 1.1, 3, 0, 0.55, 0); box(bar, wood(0x7a4a28), 1, 0.08, 3.1, 0, 1.12, 0);
       for (let i = 0; i < 5; i++) lathe(bar, glass([0x8a3a1a, 0x2a6a2a, 0xd0a030][i % 3], 0.8), [[0, 0], [0.04, 0], [0.04, 0.2], [0.015, 0.28], [0, 0.3]], -0.3 + (i % 2) * 0.2, 1.16, -1.2 + i * 0.5, 10);
-      lamp(s, 0, 2.4, -L.dist + 0.8, 0xffd8a0, 8, 6); lamp(s, 0, 2.6, -0.5, 0xffd8a0, 4, 6);
+      lamp(s, 0, 3.0, -L.dist + 1.2, 0xffd8a0, 8, 6); lamp(s, 0, 3.0, -0.5, 0xffd8a0, 4, 6);
       // chalk scoreboard + window
       box(s, M(0x1d2a22), 0.9, 0.6, 0.03, 1.6, 1.8, -L.dist + 0.02); box(s, wood(0x5a3218), 1, 0.7, 0.02, 1.6, 1.8, -L.dist + 0.01);
       windowGlow(s, -1.9, 1.9, -L.dist + 0.02, 0.9, 1.1, 0x9ad0ff);

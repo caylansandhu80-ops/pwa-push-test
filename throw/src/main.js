@@ -134,13 +134,24 @@ function startLevel(locIndex, lvl) {
   G.crowd = s.userData.crowd || [];
   G.particles = new Particles(s, 500);
   G.snow = s.userData.snowfall ? addSnow(s, L.distAt(d)) : null;
-  if (spec.fog) s.fog.far = 60;
+  if (spec.fog) { s.fog.near = 6; s.fog.far = 40 + L.distAt(d) * 2; }
   s.updateMatrixWorld(true);
   // camera aims at the middle of what matters
   const pts = G.targets.filter(t => t.goal || t.kind === 'board').map(t => t.colliders[0].obj.localToWorld(t.colliders[0].c.clone()));
   G.focus.set(0, 0, 0); pts.forEach(p => G.focus.add(p)); G.focus.divideScalar(Math.max(1, pts.length));
   const dist = -G.focus.z;
-  camera.fov = clamp(64 - (dist - 6) * 1.1, 34, 64) + (L.fov ? (L.fov - 50) * 0.3 : 0);
+  // zoom so every target (and how far it moves) fits across the screen
+  const lookX = G.focus.x * 0.5;
+  let need = 0.35 + dist * 0.1;
+  for (const t of G.targets) {
+    if (!(t.goal || t.kind === 'board')) continue;
+    const c = t.colliders[0], wp = c.obj.localToWorld(c.c.clone()), sc = c.obj.matrixWorld.getMaxScaleOnAxis();
+    const r = (c.r || Math.max(c.h.x, c.h.y)) * sc;
+    const amp = t.motion && (t.motion.type === 'slide' || t.motion.type === 'conveyor') ? t.motion.amp : 0;
+    need = Math.max(need, Math.abs(wp.x - lookX) + r + amp + 0.2);
+  }
+  const halfH = Math.atan(need / dist);
+  camera.fov = clamp(2 * Math.atan(Math.tan(halfH) / camera.aspect) * 180 / PI, 38, 68);
   camera.position.set(0, 1.6, 0.2);
   camera.lookAt(G.focus.x * 0.5, lerp(1.6, G.focus.y, 0.75) + (dist > 12 ? 0.3 : 0), G.focus.z);
   camera.updateProjectionMatrix();
@@ -182,7 +193,7 @@ function poseHeld(p, ang) {
   const m = G.held; if (!m) return;
   const f = m.userData.flight;
   const appear = clamp(G.heldTimer * 5, 0, 1);
-  m.position.set(0.11 + ang * 0.05, -0.2 - (1 - appear) * 0.2 + p * 0.03, -0.42 + p * 0.1);
+  m.position.set(0.11 + ang * 0.04, -0.2 - (1 - appear) * 0.2 - p * 0.05, -0.42 - p * 0.02);
   if (f === 'flat') m.rotation.set(0.5 + p * 0.3, 0.3, 0.2);
   else if (f === 'tumble') m.rotation.set(G.time * 0.6, G.time * 0.8, 0);
   else m.rotation.set(0.25 + p * 0.9, -0.15 + ang * 0.3, -0.25);
@@ -192,7 +203,7 @@ function poseHeld(p, ang) {
 const AIM = { active: false, x0: 0, y0: 0, x: 0, y: 0, p: 0, ang: 0, t0: 0 };
 let aimDots = null;
 function makeAimDots(s) {
-  aimDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: true }), 40);
+  aimDots = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, depthTest: true }), 48);
   aimDots.frustumCulled = false; aimDots.count = 0; s.add(aimDots);
 }
 function aimParams() {
@@ -210,14 +221,19 @@ function updateAimDots() {
   if (!AIM.active || !data.settings.guide || AIM.p < 0.02) { aimDots.count = 0; return; }
   const a = aimParams(), it = a.it;
   const pos = G.origin.clone(), vel = launchDir(a.yaw, a.pitch).multiplyScalar(a.speed);
-  const g = 9.8 * gravOf(it), dt = 1 / 90;
+  const g = 9.8 * gravOf(it), dt = 1 / 240;
   const frac = lerp(1, 0.4, G.d) * (G.L.index > 14 ? 0.75 : 1);
   const maxDist = -G.focus.z * frac;
-  let n = 0;
-  for (let i = 0; i < 400 && n < 40; i++) {
-    vel.y -= g * dt; pos.addScaledVector(vel, dt);
+  const gap = Math.max(0.2, maxDist / 46);
+  let n = 0, run = 0;
+  for (let i = 0; i < 2000 && n < 48; i++) {
+    vel.y -= g * dt; pos.addScaledVector(vel, dt); run += vel.length() * dt;
     if (pos.y < 0 || -pos.z > maxDist) break;
-    if (i % 3 === 2) { _m4.makeTranslation(pos.x, pos.y, pos.z); aimDots.setMatrixAt(n++, _m4); }
+    if (run >= gap) {
+      run = 0;
+      const sc = 0.0045 * pos.distanceTo(camera.position) * (1 - 0.5 * n / 48);
+      _m4.makeScale(sc, sc, sc).setPosition(pos); aimDots.setMatrixAt(n++, _m4);
+    }
   }
   aimDots.count = n; aimDots.instanceMatrix.needsUpdate = true;
 }
